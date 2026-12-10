@@ -22,7 +22,9 @@ ADR-0074). Branch `k2plus` is upstream's `54d761b` plus one change:
 
 - `install.py` sends no telemetry. With `K2_INSTALL_RELEASE_DIR` (a directory
   holding `release.json` and the release's files) and `K2_INSTALL_HELIX_ZIP`,
-  it reads the release from disk and fetches nothing.
+  it reads the release from disk and fetches nothing. With
+  `K2_INSTALL_NO_POWEROFF=1` it leaves the printer on at the end, so the caller
+  can finish its own setup and power it off itself.
 - `bootstrap` takes each source from the environment when it is set:
   `K2_BOOTSTRAP_KALICO_REPO` and `_BRANCH`, `K2_BOOTSTRAP_MOONRAKER_REPO` and
   `_BRANCH`, `K2_BOOTSTRAP_FLUIDD_ZIP`, `_MAINSAIL_ZIP`, `_HELIX_ZIP`,

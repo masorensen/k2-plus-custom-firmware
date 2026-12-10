@@ -38,6 +38,9 @@ RELEASE_REPO = "Jacob10383/k2-plus-custom-firmware"
 LOCAL_RELEASE_DIR = os.environ.get("K2_INSTALL_RELEASE_DIR")
 # A local copy of HELIX_ARCHIVE, checked against HELIX_SHA256 as a download is.
 LOCAL_HELIX_ZIP = os.environ.get("K2_INSTALL_HELIX_ZIP")
+# Set to 1 to leave the printer on after the install, so the caller can finish its own setup
+# (for example, SSH settings in the custom root overlay) and power it off itself.
+NO_POWEROFF = os.environ.get("K2_INSTALL_NO_POWEROFF") == "1"
 RELEASE_API_URL = f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest"
 # Files taken from the published GitHub release, with their install labels.
 RELEASE_FILES = {
@@ -1290,6 +1293,9 @@ def main():
         log("If 'bootstrap' never finished on it, run 'bootstrap --replace'.")
     else:
         log("Hard power cycle your printer and run 'bootstrap'")
+    if NO_POWEROFF:
+        log("K2_INSTALL_NO_POWEROFF=1: leaving the printer on; power it off yourself")
+        return
     shutdown_device()
 
 
