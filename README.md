@@ -14,6 +14,23 @@ documentation.
 
 This is an independent project and is not affiliated with Creality.
 
+## This fork
+
+`masorensen/k2-plus-custom-firmware` is a household fork, installed by an
+ansible role with no internet access on the printer (masorensen/sindri
+ADR-0074). Branch `k2plus` is upstream's `54d761b` plus one change:
+
+- `install.py` sends no telemetry. With `K2_INSTALL_RELEASE_DIR` (a directory
+  holding `release.json` and the release's files) and `K2_INSTALL_HELIX_ZIP`,
+  it reads the release from disk and fetches nothing.
+- `bootstrap` takes each source from the environment when it is set:
+  `K2_BOOTSTRAP_KALICO_REPO` and `_BRANCH`, `K2_BOOTSTRAP_MOONRAKER_REPO` and
+  `_BRANCH`, `K2_BOOTSTRAP_FLUIDD_ZIP`, `_MAINSAIL_ZIP`, `_HELIX_ZIP`,
+  `_TIMELAPSE_PY` and `_TIMEZONE`. With `K2_BOOTSTRAP_OFFLINE=1` it refuses
+  every network fetch, and pip installs only from `PIP_FIND_LINKS`.
+
+Unset, both behave as upstream's.
+
 ## Repository layout
 
 - `install.py` — installation entrypoint
