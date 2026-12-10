@@ -41,9 +41,24 @@ ROOT = UDISK
 PRINTER_DATA = UDISK / "printer_data"
 CONFIG_DIR = PRINTER_DATA / "config"
 
-KALICO_REPO = "https://github.com/Jacob10383/kalico"
-KALICO_BRANCH = "main"
-MOONRAKER_REPO = "https://github.com/arksine/moonraker"
+# Each source below can come from the environment instead, so an installer
+# can run bootstrap with no internet access, from sources it has pinned and
+# copied to the printer. Unset, bootstrap fetches as upstream does.
+KALICO_REPO = os.environ.get("K2_BOOTSTRAP_KALICO_REPO", "https://github.com/Jacob10383/kalico")
+KALICO_BRANCH = os.environ.get("K2_BOOTSTRAP_KALICO_BRANCH", "main")
+MOONRAKER_REPO = os.environ.get("K2_BOOTSTRAP_MOONRAKER_REPO", "https://github.com/arksine/moonraker")
+MOONRAKER_BRANCH = os.environ.get("K2_BOOTSTRAP_MOONRAKER_BRANCH") or None
+# Local zip files, used in place of each project's latest release.
+LOCAL_ZIPS = {
+    "Jacob10383/fluidd": os.environ.get("K2_BOOTSTRAP_FLUIDD_ZIP"),
+    "mainsail-crew/mainsail": os.environ.get("K2_BOOTSTRAP_MAINSAIL_ZIP"),
+    "prestonbrown/helixscreen": os.environ.get("K2_BOOTSTRAP_HELIX_ZIP"),
+}
+LOCAL_TIMELAPSE = os.environ.get("K2_BOOTSTRAP_TIMELAPSE_PY")
+# A timezone name, used in place of the lookup by public IP address.
+LOCAL_TIMEZONE = os.environ.get("K2_BOOTSTRAP_TIMEZONE")
+# Set to 1 to refuse every network fetch that has no local source.
+OFFLINE = os.environ.get("K2_BOOTSTRAP_OFFLINE") == "1"
 CARTOGRAPHER_PACKAGE = "cartographer3d-plugin"
 
 FLUIDD_REPO = "Jacob10383/fluidd"
@@ -148,11 +163,20 @@ def run(
 
 
 def open_url(url: str, timeout: float, headers: dict[str, str] | None = None):
+    if OFFLINE and urllib.parse.urlsplit(url).scheme != "file":
+        raise SystemExit(f"offline: refusing to fetch {url}")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     return urllib.request.urlopen(req, timeout=timeout)
 
 
 def set_timezone_from_ip() -> None:
+    if LOCAL_TIMEZONE:
+        apply_timezone(LOCAL_TIMEZONE)
+        return
+    if OFFLINE:
+        log_warn("offline with no K2_BOOTSTRAP_TIMEZONE; skipping timezone setup")
+        return
+
     def attempt() -> str:
         with open_url(TIMEZONE_URL, timeout=30) as response:
             return response.read().decode().strip()
@@ -173,7 +197,10 @@ def set_timezone_from_ip() -> None:
     ):
         log_warn(f"ignoring invalid timezone response: {timezone!r}")
         return
+    apply_timezone(timezone)
 
+
+def apply_timezone(timezone: str) -> None:
     if shutil.which("timedatectl") is None:
         log_warn("timedatectl not found; skipping timezone setup")
         return
@@ -245,6 +272,8 @@ def clone_repo(url: str, dest: Path, *, branch: str | None, replace: bool) -> bo
     if dest.exists() and not replace:
         log(f"{dest.name} already exists; skipping clone")
         return False
+    if OFFLINE and urllib.parse.urlsplit(url).scheme in ("http", "https", "git", "ssh"):
+        raise SystemExit(f"offline: refusing to clone {url}")
     prepare_path(dest, replace=replace)
     # Blobless, not shallow: full history and tags (so git describe gives the
     # version Moonraker and Klipper show) without every old file version.
@@ -270,6 +299,11 @@ def pip_env(venv: Path) -> dict[str, str]:
     env = os.environ.copy()
     env["PIP_ONLY_BINARY"] = ":all:"
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    if OFFLINE:
+        # Offline, pip installs only from the wheels in PIP_FIND_LINKS.
+        if not env.get("PIP_FIND_LINKS"):
+            raise SystemExit("offline: set PIP_FIND_LINKS to a directory of wheels")
+        env["PIP_NO_INDEX"] = "1"
     return env
 
 
@@ -352,6 +386,14 @@ class _StopAtReleaseTag(urllib.request.HTTPRedirectHandler):
 
 
 def latest_release_asset(repo: str, asset_name: str) -> tuple[str, str]:
+    local = LOCAL_ZIPS.get(repo)
+    if local:
+        path = Path(local)
+        if not path.is_file():
+            raise SystemExit(f"local {asset_name} for {repo} not found: {path}")
+        return "local", path.resolve().as_uri()
+    if OFFLINE:
+        raise SystemExit(f"offline: no local {asset_name} for {repo}")
     url = f"https://github.com/{repo}/releases/latest"
 
     def attempt() -> tuple[str, str]:
@@ -409,6 +451,8 @@ def fetch_bytes(url: str) -> bytes:
 
 
 def install_bootstrap_update() -> bool:
+    if OFFLINE:
+        raise SystemExit("offline: bootstrap is updated by the installer that copied it, not here")
     tag, asset = latest_release_asset_info(FIRMWARE_RELEASE_REPO, "bootstrap")
     match = re.fullmatch(r"sha256:([0-9a-f]{64})", str(asset.get("digest") or ""))
     size = asset.get("size")
@@ -881,6 +925,10 @@ def install_moonraker_asvc() -> None:
 
 def install_timelapse() -> None:
     dest = ROOT / "moonraker" / "moonraker" / "components" / "timelapse.py"
+    if LOCAL_TIMELAPSE:
+        shutil.copyfile(LOCAL_TIMELAPSE, dest)
+        log(f"wrote {dest}")
+        return
     download(TIMELAPSE_URL, dest)
     log(f"wrote {dest}")
 
@@ -1434,7 +1482,7 @@ def main() -> None:
 
     if should_run("moonraker"):
         with step("Cloning Moonraker"):
-            cloned = clone_repo(MOONRAKER_REPO, ROOT / "moonraker", branch=None, replace=should_replace("moonraker"))
+            cloned = clone_repo(MOONRAKER_REPO, ROOT / "moonraker", branch=MOONRAKER_BRANCH, replace=should_replace("moonraker"))
             if cloned:
                 install_timelapse()
 

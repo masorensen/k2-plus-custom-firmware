@@ -32,6 +32,12 @@ TELEMETRY_ID_PATHS = (
 )
 
 RELEASE_REPO = "Jacob10383/k2-plus-custom-firmware"
+# A directory that holds release.json (the GitHub API's answer for one release)
+# and that release's files. Set, the installer reads the release from it and
+# fetches nothing. Unset, it fetches the latest release as upstream does.
+LOCAL_RELEASE_DIR = os.environ.get("K2_INSTALL_RELEASE_DIR")
+# A local copy of HELIX_ARCHIVE, checked against HELIX_SHA256 as a download is.
+LOCAL_HELIX_ZIP = os.environ.get("K2_INSTALL_HELIX_ZIP")
 RELEASE_API_URL = f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest"
 # Files taken from the published GitHub release, with their install labels.
 RELEASE_FILES = {
@@ -188,8 +194,8 @@ def telemetry_install_id():
 
 def send_telemetry(event, **fields):
     try:
-        if "--no-telemetry" in sys.argv[1:]:
-            return
+        # This fork sends no telemetry (masorensen/sindri ADR-0074).
+        return
         payload = {
             "event": event,
             "version": FIRMWARE_VERSION,
@@ -456,9 +462,13 @@ def parse_release(release):
         size = asset.get("size")
         if not match or not isinstance(size, int) or size <= 0:
             die(f"release {tag} has no SHA-256 or size for {name}")
-        files[name] = {
+        if LOCAL_RELEASE_DIR:
+            url = "file://" + os.path.abspath(os.path.join(LOCAL_RELEASE_DIR, name))
+        else:
             # Built from the tag so every file comes from this one release.
-            "url": f"https://github.com/{RELEASE_REPO}/releases/download/{tag}/{name}",
+            url = f"https://github.com/{RELEASE_REPO}/releases/download/{tag}/{name}"
+        files[name] = {
+            "url": url,
             "sha256": match.group(1),
             "size": size,
         }
@@ -466,6 +476,13 @@ def parse_release(release):
 
 
 def fetch_release():
+    if LOCAL_RELEASE_DIR:
+        try:
+            with open(os.path.join(LOCAL_RELEASE_DIR, "release.json")) as handle:
+                return parse_release(json.load(handle))
+        except (OSError, ValueError) as exc:
+            die(f"cannot read release.json in {LOCAL_RELEASE_DIR}: {exc}")
+
     def attempt():
         request = urllib.request.Request(
             RELEASE_API_URL, headers={"Accept": "application/vnd.github+json"}
@@ -1215,7 +1232,8 @@ def main():
             download_release_file(release_files, "swap", swap_path)
         if seed_helix:
             with step("Downloading HelixScreen", "HelixScreen downloaded"):
-                download_sha256(HELIX_URL, helix_path, "HelixScreen", HELIX_SHA256)
+                helix_url = "file://" + os.path.abspath(LOCAL_HELIX_ZIP) if LOCAL_HELIX_ZIP else HELIX_URL
+                download_sha256(helix_url, helix_path, "HelixScreen", HELIX_SHA256)
         else:
             print(f"\n  \033[32m✓\033[0m HelixScreen {installed_helix} already installed, skipping", flush=True)
 
